@@ -1,5 +1,9 @@
 # Fledge demo: recipe and video script
 
+> Written for the hackathon demo video. The recipe still works as a hands-on walkthrough of all three
+> features in a throwaway Hermes profile; the props are in [`demo/`](../../demo/), so run the setup from the root of a
+> clone of this repository.
+
 Target: an 80-second video (the hackathon rule is **under 90 seconds**), recorded from a real Hermes session. Every beat below
 is the real plugin doing real work; nothing is mocked. If a beat does not happen on a take, run it again. Do not
 fake a correction or a failure.
@@ -17,7 +21,7 @@ hermes -p fledge-demo chat --in ~/fledge-demo      # start the session inside ~/
 
 `demo/fetch_water.sh` is a prop: it prints canned rows and then really exits 1 with a 404 message; it makes
 no network call. The failure Fledge sees is real; only the data source is staged. Its header comment no longer
-says "demo" because the agent read it and treated the failure as expected (a live finding, VALIDATION.md).
+says "demo" because the agent read it and treated the failure as expected (a live finding, see [VALIDATION.md](../../VALIDATION.md)).
 
 In the session, confirm the plugin is live with `/fledge doctor` (every line `ok`). Use a terminal font size
 that reads on a phone (18 pt+), and a dark theme.
