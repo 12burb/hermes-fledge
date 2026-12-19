@@ -1,3 +1,6 @@
+# Source of Fledge's entry in the Hermes plugin catalog (plugin-catalog/fledge.yaml in
+# NousResearch/hermes-agent). The sha below is a placeholder on purpose: the copy submitted to the
+# catalog pins the real commit.
 name: fledge
 title: Fledge
 repo: https://github.com/12burb/hermes-fledge

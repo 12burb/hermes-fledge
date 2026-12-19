@@ -16,7 +16,7 @@ First release, built for the Nous Research Hermes Agent Plugin Hackathon.
   forget, mode, doctor, scan, export.
 - Watch mode for a dry run.
 
-Validated against Hermes v0.22.7 before release (see VALIDATION.md), which changed:
+Validated against Hermes v0.22.7 before release (see [VALIDATION.md](VALIDATION.md)), which changed:
 
 - A compound command that reports its own parts (a labelled `$?` echo, or which of its fixed `if`/`else` or
   `||` echo branches ran) is judged by that, not by the overall exit 0 Hermes reports for its last part.
