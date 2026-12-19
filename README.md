@@ -1,6 +1,10 @@
 # 🪶 Fledge
 
-**Skills have to earn their wings.**
+[![tests](https://github.com/12burb/hermes-fledge/actions/workflows/tests.yml/badge.svg)](https://github.com/12burb/hermes-fledge/actions/workflows/tests.yml)
+
+**Skills have to earn their wings.** A [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin that gates self-learned skill saves on evidence from the run they came from.
+
+<!-- DEMO VIDEO: add the link to the demo video post here once it is public, e.g. "Demo: <link> (80 s)". -->
 
 Hermes learns from its own work: after a task it writes the procedure down as a skill and reuses it next time. The catch is who grades the work. In [Kilo's read of 1,300+ r/openclaw comments](https://kilo.ai/openclaw/vs-hermes), the first thing listed under what people dislike about Hermes is that self-evaluation always passes, quoting a user: *"It always thinks it did a good job. ALWAYS."* A skill learned from a run that quietly went wrong carries the mistake forward, and the next "self-improvement" can overwrite the skill you spent an evening tuning.
 
@@ -138,10 +142,31 @@ Where no public plugin seam exists yet, Fledge calls the same functions Hermes' 
 
 ## Development
 
+Fledge has no runtime dependencies beyond Hermes itself. The test suite needs only `pytest` and `pyyaml`
+(no Hermes install: Hermes surfaces are faked), and runs on Python 3.11+:
+
 ```bash
-python -m pytest tests          # 153 tests, no Hermes install needed (Hermes surfaces are faked)
+python -m pip install pytest pyyaml
+python -m pytest tests          # 153 tests
 hermes plugins doctor . --ci    # real discovery, register(), hooks — in a temp HERMES_HOME
 hermes plugins validate .       # catalog admission checks
 ```
 
-MIT licensed. Built by Borb / 12birb.
+CI runs the test suite on every push and pull request (`.github/workflows/tests.yml`).
+`tests/live/profiles_check.py` is a manual check against a real Hermes checkout (see its docstring); it is not
+part of the pytest run.
+
+## Project docs
+
+- [CHANGELOG.md](CHANGELOG.md): release notes.
+- [VALIDATION.md](VALIDATION.md): results of running Fledge against real Hermes 0.22.7, 0.23.0 and 0.23.1, with
+  raw logs in [`tests/`](tests/).
+- [docs/hackathon/DEMO.md](docs/hackathon/DEMO.md): a hands-on walkthrough of all three features in a throwaway
+  profile, using the props in [`demo/`](demo/).
+- [docs/hackathon/SUBMISSION.md](docs/hackathon/SUBMISSION.md): the archived checklist from Fledge's entry in the
+  Nous Research Hermes Agent Plugin Hackathon (November 2026).
+- [`catalog/fledge.yaml`](catalog/fledge.yaml): the source of Fledge's Hermes plugin catalog entry.
+
+## License
+
+[MIT](LICENSE). Built by Borb / 12birb.
