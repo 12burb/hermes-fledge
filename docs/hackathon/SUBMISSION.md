@@ -1,5 +1,10 @@
 # Shipping Fledge to the Hermes Agent Plugin Hackathon
 
+> **Archived record.** This is the checklist used to enter Fledge in the Nous Research Hermes Agent Plugin
+> Hackathon (deadline Nov 11, 2026). It is kept for reference and describes the state as of 2026-11-10; it is
+> not a list of open work. For installing and using Fledge, see the [README](../../README.md); for test
+> results, see [VALIDATION.md](../../VALIDATION.md).
+
 Checked against the official sources on 2026-11-05:
 [the announcement](https://x.com/NousResearch/status/2118094256438936062) (Nous Research, Nov 4),
 [Submitting to the Plugin Catalog](https://hermes-agent.nousresearch.com/docs/developer-guide/plugins/catalog-submission)
@@ -13,15 +18,15 @@ and `plugin-catalog/README.md` on `NousResearch/hermes-agent` `main` (entry sche
   or a skill could. Catalog CI runs once a maintainer starts it; entries are reviewed every few days.
 - Accepted entries are listed in the Hermes Marketplace (`hermes-agent.nousresearch.com/marketplace`).
 
-## Status
+## Status as of 2026-11-10
 
 - Repo public: https://github.com/12burb/hermes-fledge
-- Catalog PR open: https://github.com/NousResearch/hermes-agent/pull/149856
-  (`feat(plugin-catalog): add fledge plugin`, branch `12burb:add-fledge`, pinned to `4fa935b5bd3dce420c8266c4b2ebce3c13414fec` after the review fix of 2026-11-10)
-- Still to do: record and post the demo video on X tagging @NousResearch, edit the video link into the PR
-  body ("Screenshots / Logs"), then send both links through https://form.typeform.com/to/FwJLvOln before
-  5 PM EST Wed Nov 11. A fix after the pin = push, then a new commit on `add-fledge` re-pinning `sha`
-  (never a second PR).
+- Catalog PR: https://github.com/NousResearch/hermes-agent/pull/149856
+  (`feat(plugin-catalog): add fledge plugin`, branch `12burb:add-fledge`, pinned to `4fa935b5bd3dce420c8266c4b2ebce3c13414fec` after the review fix of 2026-11-10).
+  See the PR itself for its current state.
+- Remaining at that date: the demo video on X tagging @NousResearch, its link in the PR body
+  ("Screenshots / Logs"), and the entry form. Process note from then: a fix after the pin was a push, then a
+  new commit on `add-fledge` re-pinning `sha` (never a second PR).
 
 ## 1. Publish the repo
 
@@ -41,7 +46,7 @@ From that moment the plugin is installable by anyone on Hermes >= 0.22.7, catalo
 hermes plugins install 12burb/hermes-fledge --enable
 ```
 
-## 2. Validate against real Hermes (done: see VALIDATION.md)
+## 2. Validate against real Hermes (done: see [VALIDATION.md](../../VALIDATION.md))
 
 ```bash
 python -m pytest tests                       # all pass, no Hermes needed
@@ -64,7 +69,7 @@ hermes plugins adopt fledge && hermes plugins enable fledge
 
 ## 3. Record the video
 
-Follow `DEMO.md`: real session, real failures, **under 90 seconds** (target 80). Post it on X tagging
+Follow [DEMO.md](DEMO.md): real session, real failures, **under 90 seconds** (target 80). Post it on X tagging
 @NousResearch and keep the link.
 
 ## 4. Open the catalog PR
@@ -82,6 +87,8 @@ open the PR with the body below. Then send the form.
 `feat(plugin-catalog): add fledge plugin` (the convention merged catalog PRs use; body follows the repo's PR template)
 
 ### PR body
+
+As drafted. `SHA` and `VIDEO_LINK` are template slots that were to be filled in on the PR itself.
 
 > **Fledge — skills have to earn their wings.**
 >
