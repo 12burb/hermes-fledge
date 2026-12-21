@@ -32,7 +32,7 @@ from .gate import (
     skill_key,
     staging_payload,
 )
-from .ledger import ARCHIVED, FLEDGED, FLEDGLING, GROUNDED, VETERAN, Ledger
+from .ledger import ARCHIVED, FLEDGED, GROUNDED, VETERAN, Ledger
 from .notify import Notifier
 from .probation import GRADUATED, GROUNDED_T, RELAPSED, judge_use, should_archive
 from .settings import Settings, SettingsLoader
@@ -264,6 +264,9 @@ class Fledge:
 
     def hook_pre_tool_call(self, tool_name: str = "", args: Any = None, session_id: str = "", task_id: str = "",
                          turn_id: str = "", **_: Any) -> dict[str, Any] | None:
+        if tool_name in FILE_WRITE_TOOLS:
+            self._check_hand_edit_before_file_write(args, session_id, task_id, turn_id)
+            return None
         if tool_name != "skill_manage":
             return None
         try:
@@ -272,6 +275,26 @@ class Fledge:
             # Fail open: a Fledge bug must not stop Hermes from saving skills.
             logger.warning("fledge: save gate error; letting the write through", exc_info=True)
             return None
+
+    @_safe
+    def _check_hand_edit_before_file_write(self, args: Any, session_id: str, task_id: str, turn_id: str) -> None:
+        """The agent is about to edit a skill's files with a plain file tool. post_tool_call re-baselines the
+        fingerprint afterwards (that write is the agent's), so a hand edit made before it would be absorbed
+        silently: look for one first, while the files still show it. Observes only; never blocks."""
+        settings = self.s
+        if not settings.active or not settings.protect_hand_edits or not isinstance(args, dict):
+            return
+        hit = self.bridge.skill_for_path(str(args.get("path") or args.get("file_path") or ""))
+        if hit is None:
+            return
+        name, skill_dir = hit
+        record = self.ledger.get_skill(name)
+        if record is None or record.get("human_tuned") or record.get("protected_manual"):
+            return
+        known = record.get("agent_hash") or ""
+        current = self.bridge.hash_dir(skill_dir) if known else ""
+        if current and current != known and not self.bridge.last_written_by_hermes(name):
+            self._flag_hand_edit(name, self.tracker.resolve_session(session_id, task_id, turn_id))
 
     def _gate(self, args: Any, session_id: str, task_id: str, turn_id: str) -> dict[str, Any] | None:
         settings = self.s
@@ -402,8 +425,11 @@ class Fledge:
         except Exception:
             logger.warning("fledge: could not record hold %s; it is still in Hermes' queue", pending_id,
                            exc_info=True)
-        self.notifier.queue(sid, report.user_hold_notice(decision, pending_id))
-        self.notifier.flush_soon(sid)  # show it now if the session is reachable; else at the next turn
+        try:
+            self.notifier.queue(sid, report.user_hold_notice(decision, pending_id))
+            self.notifier.flush_soon(sid)  # show it now if the session is reachable; else at the next turn
+        except Exception:
+            logger.warning("fledge: could not post the notice for hold %s", pending_id, exc_info=True)
         return {"action": "block", "message": report.model_hold_message(decision, pending_id)}
 
     def _gist(self, ops: list[SkillOp], batch: bool) -> str:
@@ -424,17 +450,31 @@ class Fledge:
             # mode off: turns recorded earlier must not ground anything later; drop them.
             self.tracker.drain_settled(0.0)
             return
+        # Drained turns are gone from the tracker, so one failure (e.g. the database stayed locked) must
+        # cost only that skill's judgement, not every other turn and skill in this batch.
         for turn in self.tracker.drain_settled(settings.settle_seconds):
             verdict = score_turn(turn, bad_threshold=settings.bad_threshold, final=True)
             if verdict.bad:
-                for record in self.ledger.skills_born_in(turn.session_id, turn.turn_id):
+                try:
+                    born = self.ledger.skills_born_in(turn.session_id, turn.turn_id)
+                except Exception:
+                    logger.warning("fledge: could not look up skills saved in turn %s", turn.turn_id,
+                                   exc_info=True)
+                    born = []
+                for record in born:
                     # Only a save that looked fine when it was made: one the user approved despite a bad
                     # run (birth_level "bad") keeps their decision.
                     if record.get("birth_level") in ("clean", "uncertain", "unknown"):
-                        self._ground(record, "it was learned from a run that went wrong afterwards: "
-                                     + verdict.summary(2), turn.session_id)
+                        self._settle_step(self._ground, record, "it was learned from a run that went wrong "
+                                          "afterwards: " + verdict.summary(2), turn.session_id)
             for name in sorted(turn.skills_used):
-                self._judge_use(name, turn, verdict, settings)
+                self._settle_step(self._judge_use, name, turn, verdict, settings)
+
+    def _settle_step(self, fn: Callable, *args: Any) -> None:
+        try:
+            fn(*args)
+        except Exception:
+            logger.warning("fledge: %s failed while settling a turn", fn.__name__, exc_info=True)
 
     def _judge_use(self, name: str, turn: Turn, verdict: Verdict, settings: Settings) -> None:
         record = self.ledger.get_skill(name)

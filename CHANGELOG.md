@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+Fixes from a code review:
+
+- A hand edit made before the agent edits a skill's files with a plain file tool is now caught, instead of
+  being absorbed when Fledge re-baselines the fingerprint after the agent's write.
+- `settle_hours: nan` (or `inf`, or a boolean) falls back to the default; NaN used to stop quiet runs from
+  ever settling. Fractional counts such as `graduate_after: 2.5` are rejected instead of truncated.
+- The ledger rolls back a failed statement, so it no longer holds the profile database's lock after a busy
+  or constraint error, and closes a connection whose schema setup failed.
+- A skill write recorded by another Hermes process on the same profile first becomes the next generation
+  instead of a failed insert.
+- One skill failing to settle (for example a locked database) no longer drops the rest of that batch.
+- A failing chat notice after a write is staged can no longer fail the gate open (which saved the skill and
+  left a copy in the queue).
+- The evidence tracker releases task ids when it evicts a session.
+
 ## 0.1.0 — 2026-11-05
 
 First release, built for the Nous Research Hermes Agent Plugin Hackathon.

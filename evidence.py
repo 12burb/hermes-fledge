@@ -416,7 +416,10 @@ class EvidenceTracker:
             sess = _Session(session_id)
             self._sessions[session_id] = sess
             while len(self._sessions) > MAX_SESSIONS:
-                _sid, old = self._sessions.popitem(last=False)
+                old_sid, old = self._sessions.popitem(last=False)
+                for task_id in old.task_ids:  # without this the task map grows for the life of the process
+                    if self._task_to_session.get(task_id) == old_sid:
+                        del self._task_to_session[task_id]
                 self._evicted.extend(t for t in list(old.turns) if not t.settled)
                 if old.current is not None and not old.current.settled:
                     self._evicted.append(old.current)
