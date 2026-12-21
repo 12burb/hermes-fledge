@@ -7,6 +7,7 @@ takes effect without a restart. Anything invalid falls back to its default (and 
 from __future__ import annotations
 
 import logging
+import math
 import threading
 import time
 from collections.abc import Callable
@@ -72,17 +73,20 @@ def _coerce(name: str, raw: Any) -> Any:
             return False
         raise ValueError(f"expected a boolean, got {raw!r}")
     if isinstance(default, int):
-        if isinstance(raw, bool):
+        if isinstance(raw, bool) or (isinstance(raw, float) and not raw.is_integer()):
             raise ValueError(f"expected an integer, got {raw!r}")
-        value = int(raw)
-        if value < 1 or value > 100:
-            raise ValueError(f"expected 1..100, got {value}")
-        return value
+        count = int(raw)
+        if count < 1 or count > 100:
+            raise ValueError(f"expected 1..100, got {count}")
+        return count
     if isinstance(default, float):
-        value = float(raw)
-        if value <= 0 or value > 24 * 30:
-            raise ValueError(f"expected 0 < hours <= 720, got {value}")
-        return value
+        if isinstance(raw, bool):
+            raise ValueError(f"expected a number of hours, got {raw!r}")
+        hours = float(raw)
+        # NaN passes every comparison below, and a NaN settle time means quiet runs never settle.
+        if not math.isfinite(hours) or hours <= 0 or hours > 24 * 30:
+            raise ValueError(f"expected 0 < hours <= 720, got {hours}")
+        return hours
     text = str(raw).strip().lower()
     if text not in _CHOICES[name]:
         raise ValueError(f"expected one of {', '.join(_CHOICES[name])}, got {raw!r}")
