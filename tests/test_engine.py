@@ -512,6 +512,19 @@ def test_a_staged_hold_still_blocks_when_fledges_ledger_fails(engine, bridge, mo
     assert "p0001" not in bridge.pending
 
 
+def test_a_staged_hold_still_blocks_when_its_notice_fails(engine, bridge, monkeypatch):
+    """Once the write is in Hermes' queue, nothing after it may fail open (the skill would land twice)."""
+    turn(engine, "t1", "pull the results", BAD_RUN)
+
+    def broken(*_a, **_k):
+        raise RuntimeError("notice bug")
+    monkeypatch.setattr(engine.notifier, "queue", broken)
+    directive = review_save(engine, bridge)
+    assert directive["action"] == "block" and "p0001" in directive["message"]
+    assert engine.ledger.get_skill("pull-water-results") is None
+    assert engine.ledger.recent_holds(1)[0]["pending_id"] == "p0001"
+
+
 def test_a_failure_before_staging_still_fails_open(engine, bridge, monkeypatch):
     turn(engine, "t1", "pull the results", BAD_RUN)
 
