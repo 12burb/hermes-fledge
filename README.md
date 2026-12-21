@@ -75,6 +75,10 @@ hermes plugins install 12burb/hermes-fledge --enable
 hermes fledge scan      # optional: fingerprint existing skills so later hand edits are recognized
 ```
 
+This installs the latest commit from this repository; Hermes warns that it is a custom source. Fledge is also
+in the Hermes plugin catalog: `hermes plugins install fledge --enable` installs the catalog-reviewed commit
+instead, with no warning.
+
 Start a new session (or restart the gateway). `/fledge doctor` shows which Hermes features Fledge can reach.
 
 Fledge must run **in-process** (the default, `plugins.isolation: in_process`). In the out-of-process plugin host it cannot see which agent is writing, so it treats every save as autonomous (held, never asked) and its chat notices are off. `/fledge doctor` says so.
@@ -148,8 +152,14 @@ Fledge has no runtime dependencies beyond Hermes itself. The test suite needs on
 ```bash
 python -m pip install pytest pyyaml
 python -m pytest tests          # 153 tests
-hermes plugins doctor . --ci    # real discovery, register(), hooks — in a temp HERMES_HOME
-hermes plugins validate .       # catalog admission checks
+```
+
+With Hermes installed (`hermes` on your PATH), two more checks run against the real plugin loader from the
+repository root:
+
+```bash
+hermes plugins doctor . --ci    # real discovery, register(), hooks — in a temp HERMES_HOME it makes itself
+hermes plugins validate .       # catalog admission checks (the private-import warnings are expected, see above)
 ```
 
 CI runs the test suite on every push and pull request (`.github/workflows/tests.yml`).
