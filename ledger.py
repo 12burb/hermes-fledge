@@ -175,15 +175,15 @@ class Ledger:
         """A write landed: new generation on probation. Totals survive; per-generation counters reset."""
         now = self._clock()
         with self._lock:
-            existing = self.get_skill(name)
-            if existing is None:
-                self._exec(
-                    "INSERT INTO skills (name, state, generation, origin, agent_created, born_session, born_turn,"
-                    " birth_level, birth_reasons, agent_hash, created_at, updated_at)"
-                    " VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (name, FLEDGLING, origin, int(agent_created), session_id, turn_id, birth_level,
-                     json.dumps(birth_reasons), agent_hash, now, now))
-            else:
+            # Insert-or-update in that order, not check-then-insert: another Hermes process on the same
+            # profile may create the row between a check and the insert (and the insert would then fail).
+            inserted = self._exec(
+                "INSERT OR IGNORE INTO skills (name, state, generation, origin, agent_created, born_session,"
+                " born_turn, birth_level, birth_reasons, agent_hash, created_at, updated_at)"
+                " VALUES (?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (name, FLEDGLING, origin, int(agent_created), session_id, turn_id, birth_level,
+                 json.dumps(birth_reasons), agent_hash, now, now)).rowcount
+            if not inserted:
                 self._exec(
                     "UPDATE skills SET state = ?, generation = generation + 1, origin = ?,"
                     " agent_created = MAX(agent_created, ?), born_session = ?, born_turn = ?, birth_level = ?,"

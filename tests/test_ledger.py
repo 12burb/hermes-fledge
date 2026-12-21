@@ -52,3 +52,25 @@ def test_schema_setup_failure_closes_the_connection_and_retries(tmp_path):
     assert ledger.ensure_skill("lights")["state"] == "veteran"  # the next call sets up a fresh one
     assert len(opened) == 2
     ledger.close()
+
+
+
+def test_a_write_registered_by_another_process_first_becomes_a_new_generation(tmp_path, monkeypatch):
+    """Gateway and CLI can share a profile. If the other process records the skill after this one looked for
+    it, this write must become the next generation, not a failed duplicate insert."""
+    db = tmp_path / "data.db"
+    ours, theirs = _file_ledger(db), _file_ledger(db)
+    write = {"origin": "review", "agent_created": True, "session_id": "s", "turn_id": "t", "birth_level": "clean",
+             "birth_reasons": [], "agent_hash": "h"}
+    ours.ensure_skill("bootstrap")  # the schema exists before the race
+    real_exec = ours._exec
+
+    def lose_the_race(sql, params=()):
+        if "INTO skills" in sql and "lights" in params and not theirs.get_skill("lights"):
+            theirs.register_write("lights", **write)  # the other process inserts just before we do
+        return real_exec(sql, params)
+    monkeypatch.setattr(ours, "_exec", lose_the_race)
+    record = ours.register_write("lights", **{**write, "agent_hash": "h2"})
+    assert record["generation"] == 2 and record["agent_hash"] == "h2" and record["state"] == "fledgling"
+    ours.close()
+    theirs.close()
