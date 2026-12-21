@@ -110,9 +110,15 @@ class Ledger:
         conn = self._conns.get(key)
         if conn is None:
             conn = self._connect()
-            conn.row_factory = _row
-            conn.executescript(_SCHEMA)
-            conn.commit()
+            try:
+                conn.row_factory = _row
+                conn.executescript(_SCHEMA)
+                conn.commit()
+            except BaseException:
+                # e.g. "database is locked" while another process creates the schema: don't leak the
+                # handle; the next call opens a fresh one and tries again.
+                conn.close()
+                raise
             self._conns[key] = conn
         return conn
 
@@ -128,8 +134,17 @@ class Ledger:
     def _exec(self, sql: str, params: Iterable[Any] = ()) -> sqlite3.Cursor:
         with self._lock:
             conn = self.conn  # resolved once: the statement and its commit go to the same profile
-            cur = conn.execute(sql, tuple(params))
-            conn.commit()
+            try:
+                cur = conn.execute(sql, tuple(params))
+                conn.commit()
+            except BaseException:
+                # sqlite3 opened a transaction before the statement failed (busy, constraint, disk full):
+                # end it, so the shared connection isn't left holding a stale snapshot and its lock.
+                try:
+                    conn.rollback()
+                except sqlite3.Error:
+                    pass
+                raise
             return cur
 
     def _all(self, sql: str, params: Iterable[Any] = ()) -> list[dict[str, Any]]:
