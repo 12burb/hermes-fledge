@@ -241,3 +241,15 @@ def test_branch_reading_never_treats_control_flow_or_variables_as_failure():
     # an echo with a variable is not a fixed literal; a substring is not a whole line
     assert captured_exit_statuses('./x.sh || echo "failed: $reason"', "failed: 404") == []
     assert captured_exit_statuses('./x.sh || echo "x failed"', "the x failed check passed") == []
+
+
+def test_evicted_sessions_release_their_task_ids():
+    """A long-running gateway sees an endless stream of sessions; their task ids must not pile up."""
+    from fledge import evidence
+    tracker = EvidenceTracker()
+    for i in range(evidence.MAX_SESSIONS * 3):
+        tracker.begin_turn(f"s{i}", f"t{i}", "x", task_id=f"task{i}")
+    assert len(tracker._task_to_session) == evidence.MAX_SESSIONS
+    newest = evidence.MAX_SESSIONS * 3 - 1
+    assert tracker.resolve_session(task_id=f"task{newest}") == f"s{newest}"
+    assert "task0" not in tracker._task_to_session
