@@ -264,6 +264,9 @@ class Fledge:
 
     def hook_pre_tool_call(self, tool_name: str = "", args: Any = None, session_id: str = "", task_id: str = "",
                          turn_id: str = "", **_: Any) -> dict[str, Any] | None:
+        if tool_name in FILE_WRITE_TOOLS:
+            self._check_hand_edit_before_file_write(args, session_id, task_id, turn_id)
+            return None
         if tool_name != "skill_manage":
             return None
         try:
@@ -272,6 +275,26 @@ class Fledge:
             # Fail open: a Fledge bug must not stop Hermes from saving skills.
             logger.warning("fledge: save gate error; letting the write through", exc_info=True)
             return None
+
+    @_safe
+    def _check_hand_edit_before_file_write(self, args: Any, session_id: str, task_id: str, turn_id: str) -> None:
+        """The agent is about to edit a skill's files with a plain file tool. post_tool_call re-baselines the
+        fingerprint afterwards (that write is the agent's), so a hand edit made before it would be absorbed
+        silently: look for one first, while the files still show it. Observes only; never blocks."""
+        settings = self.s
+        if not settings.active or not settings.protect_hand_edits or not isinstance(args, dict):
+            return
+        hit = self.bridge.skill_for_path(str(args.get("path") or args.get("file_path") or ""))
+        if hit is None:
+            return
+        name, skill_dir = hit
+        record = self.ledger.get_skill(name)
+        if record is None or record.get("human_tuned") or record.get("protected_manual"):
+            return
+        known = record.get("agent_hash") or ""
+        current = self.bridge.hash_dir(skill_dir) if known else ""
+        if current and current != known and not self.bridge.last_written_by_hermes(name):
+            self._flag_hand_edit(name, self.tracker.resolve_session(session_id, task_id, turn_id))
 
     def _gate(self, args: Any, session_id: str, task_id: str, turn_id: str) -> dict[str, Any] | None:
         settings = self.s

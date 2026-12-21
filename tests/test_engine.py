@@ -248,6 +248,40 @@ def test_agent_file_edit_of_a_skill_is_not_a_hand_edit(engine, bridge):
     assert engine.ledger.get_skill("lights")["agent_hash"] == "hash:/skills/lights"
 
 
+def test_a_hand_edit_is_kept_when_the_agent_then_edits_the_skill_file(engine, bridge):
+    """The agent's own file edit re-baselines the fingerprint; a hand edit made before it must be caught first,
+    or it is absorbed and the skill loses its protection from autonomous rewrites."""
+    turn(engine, "t1", "x")
+    bridge.hashes["lights"] = "h1"
+    review_save(engine, bridge, args={"operations": [{"action": "create", "name": "lights", "content": "v1"}]})
+    bridge.paths["/skills/lights/SKILL.md"] = ("lights", "/skills/lights")  # on disk now: the user's edit
+    engine.hook_pre_llm_call(session_id=SID, turn_id="t2", user_message="add a step to the lights skill")
+    call = {"tool_name": "write_file", "args": {"path": "/skills/lights/SKILL.md"}, "session_id": SID,
+            "turn_id": "t2"}
+    assert engine.hook_pre_tool_call(**call) is None  # observes only, never blocks a file tool
+    engine.hook_post_tool_call(status="ok", **call)
+    record = engine.ledger.get_skill("lights")
+    assert record["human_tuned"] == 1 and record["agent_hash"] == "hash:/skills/lights"
+    patch = {"operations": [{"action": "patch", "name": "lights", "old_string": "a", "new_string": "b"}]}
+    assert review_save(engine, bridge, args=patch)["action"] == "block"
+
+
+def test_an_unchanged_skill_edited_by_the_agent_is_not_flagged(engine, bridge):
+    turn(engine, "t1", "x")
+    bridge.hashes["lights"] = "hash:/skills/lights"  # what the agent saved is what is on disk
+    review_save(engine, bridge, args={"operations": [{"action": "create", "name": "lights", "content": "v1"}]})
+    bridge.paths["/skills/lights/SKILL.md"] = ("lights", "/skills/lights")
+    engine.hook_pre_llm_call(session_id=SID, turn_id="t2", user_message="add a step to the lights skill")
+    assert engine.hook_pre_tool_call(tool_name="patch", args={"path": "/skills/lights/SKILL.md"},
+                                     session_id=SID, turn_id="t2") is None
+    assert not engine.ledger.get_skill("lights")["human_tuned"]
+
+
+def test_the_file_tool_check_fails_open(engine, bridge):
+    bridge.paths = None  # skill_for_path raises
+    assert engine.hook_pre_tool_call(tool_name="write_file", args={"path": "/x"}, session_id=SID) is None
+
+
 def test_undo_after_a_turn_counts_against_its_skills(engine, bridge):
     turn(engine, "t1", "x")
     review_save(engine, bridge)
