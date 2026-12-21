@@ -32,7 +32,7 @@ from .gate import (
     skill_key,
     staging_payload,
 )
-from .ledger import ARCHIVED, FLEDGED, FLEDGLING, GROUNDED, VETERAN, Ledger
+from .ledger import ARCHIVED, FLEDGED, GROUNDED, VETERAN, Ledger
 from .notify import Notifier
 from .probation import GRADUATED, GROUNDED_T, RELAPSED, judge_use, should_archive
 from .settings import Settings, SettingsLoader
