@@ -107,6 +107,24 @@ def test_probation_grounds_a_skill_whose_runs_keep_failing(engine, bridge):
     assert record["state"] == ARCHIVED and "2 of its 2 runs" in record["note"]
 
 
+def test_one_skill_failing_to_settle_does_not_drop_the_others(engine, bridge, monkeypatch):
+    """Settled turns leave the tracker; a database error on one skill must not lose the rest of the batch."""
+    turn(engine, "t1", "x")
+    review_save(engine, bridge)
+    real_add_use = engine.ledger.add_use
+
+    def flaky(name, *args, **kwargs):
+        if name == "aaa-first":
+            raise RuntimeError("database is locked")
+        return real_add_use(name, *args, **kwargs)
+    monkeypatch.setattr(engine.ledger, "add_use", flaky)
+    turn(engine, "t2", "use both", BAD_RUN, skills=["aaa-first", "pull-water-results"])
+    turn(engine, "t3", "again", BAD_RUN, skills=["aaa-first", "pull-water-results"])
+    turn(engine, "t4", "hm")
+    record = engine.ledger.get_skill("pull-water-results")
+    assert record["state"] == ARCHIVED and record["bad_uses"] == 2
+
+
 def test_hand_edited_skill_rewrite_becomes_a_proposal(engine, bridge, ctx):
     bridge.hashes["lights"] = "h1"
     turn(engine, "t1", "x")

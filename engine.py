@@ -427,17 +427,31 @@ class Fledge:
             # mode off: turns recorded earlier must not ground anything later; drop them.
             self.tracker.drain_settled(0.0)
             return
+        # Drained turns are gone from the tracker, so one failure (e.g. the database stayed locked) must
+        # cost only that skill's judgement, not every other turn and skill in this batch.
         for turn in self.tracker.drain_settled(settings.settle_seconds):
             verdict = score_turn(turn, bad_threshold=settings.bad_threshold, final=True)
             if verdict.bad:
-                for record in self.ledger.skills_born_in(turn.session_id, turn.turn_id):
+                try:
+                    born = self.ledger.skills_born_in(turn.session_id, turn.turn_id)
+                except Exception:
+                    logger.warning("fledge: could not look up skills saved in turn %s", turn.turn_id,
+                                   exc_info=True)
+                    born = []
+                for record in born:
                     # Only a save that looked fine when it was made: one the user approved despite a bad
                     # run (birth_level "bad") keeps their decision.
                     if record.get("birth_level") in ("clean", "uncertain", "unknown"):
-                        self._ground(record, "it was learned from a run that went wrong afterwards: "
-                                     + verdict.summary(2), turn.session_id)
+                        self._settle_step(self._ground, record, "it was learned from a run that went wrong "
+                                          "afterwards: " + verdict.summary(2), turn.session_id)
             for name in sorted(turn.skills_used):
-                self._judge_use(name, turn, verdict, settings)
+                self._settle_step(self._judge_use, name, turn, verdict, settings)
+
+    def _settle_step(self, fn: Callable, *args: Any) -> None:
+        try:
+            fn(*args)
+        except Exception:
+            logger.warning("fledge: %s failed while settling a turn", fn.__name__, exc_info=True)
 
     def _judge_use(self, name: str, turn: Turn, verdict: Verdict, settings: Settings) -> None:
         record = self.ledger.get_skill(name)
