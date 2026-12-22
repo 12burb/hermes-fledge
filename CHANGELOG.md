@@ -21,6 +21,18 @@ Fixes from a code review:
 - `/fledge diff` shows a held full rewrite as the rewrite it is. When the model sent it as a `patch` with the
   whole file, the preview said the patch would fail, though approving it replaced the file.
 
+Fixes from a long live session (many chats, restarts and `kill -9` in the middle of a held save):
+
+- Every run that opens a skill counts on probation. Hermes reports a skill as loaded only the first time a chat
+  opens it, so a skill used all day in one chat got credit (or blame) for one run and never graduated.
+- `/fledge` and `/fledge pending` list every write that is still waiting. They looked only at the newest 20 and
+  50 holds, so an older one dropped off once enough newer ones came in, and `/fledge pending` could say that
+  nothing was held. A shortened list now says how many more there are.
+- A held write that reached Hermes' queue just before Hermes was killed (or while Fledge's database was busy)
+  is picked up from the queue. It was waiting in `/skills pending` but missing from `/fledge pending`.
+- A deleted skill leaves probation, instead of being listed there for good.
+- Approving an id twice, or an approve Hermes could not apply, is no longer logged as `approved`.
+
 ## 0.1.0 — 2026-11-05
 
 First release, built for the Nous Research Hermes Agent Plugin Hackathon.

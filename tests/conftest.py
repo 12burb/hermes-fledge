@@ -71,6 +71,9 @@ class FakeBridge:
         self.pending.add(pid)
         return pid
 
+    def pending_records(self) -> list[dict[str, Any]]:
+        return [r for r in self.staged if r["id"] in self.pending]
+
     def pending_ids(self) -> set:
         return set(self.pending)
 
