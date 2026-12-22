@@ -548,6 +548,8 @@ class Fledge:
             return self._pending()
         if sub in ("diff", "approve", "reject"):
             return self._review(sub, arg)
+        if sub not in ("skill", "show", "why", "protect", "unprotect", "release", "forget"):
+            return f"Fledge has no '{sub}' command.\n{report.HELP}"
         if not arg:
             return f"Usage: /fledge {sub} <skill>"
         name = skill_key(arg)
@@ -556,7 +558,10 @@ class Fledge:
         if sub == "protect":
             self.ledger.set_human_tuned(name, True, manual=True)
             self.ledger.add_event("protect", name, "protected by you")
-            return f"Fledge: '{name}' is protected. Autonomous rewrites of it will wait for you in /fledge pending."
+            unknown = " Hermes finds no skill with that name right now, so check the spelling." \
+                if self.bridge.skill_missing(name) else ""
+            return (f"Fledge: '{name}' is protected. Autonomous rewrites of it will wait for you in /fledge pending."
+                    + unknown)
         if sub == "unprotect":
             self.ledger.set_human_tuned(name, False, manual=False)
             self.ledger.set_hash(name, self.bridge.hash_skill(name))

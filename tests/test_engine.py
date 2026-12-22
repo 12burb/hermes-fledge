@@ -324,6 +324,11 @@ def test_slash_command_views(engine, bridge, ctx):
     assert ctx.config["mode"] == "watch" and engine.s.mode == "watch"
     assert "doctor" in engine.command("doctor").lower()
     assert "Usage" in engine.command("protect")
+    unknown = engine.command("pendng")
+    assert "no 'pendng' command" in unknown and "/fledge pending" in unknown
+    bridge.missing.add("smrt-home")
+    assert "check the spelling" in engine.command("protect smrt-home")
+    assert "check the spelling" not in engine.command("protect smart-home")
     assert engine.command("release pull-water-results").startswith("Fledge: 'pull-water-results' is fledged")
 
 
