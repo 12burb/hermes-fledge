@@ -18,6 +18,8 @@ Fixes from a code review:
 - The evidence tracker releases task ids when it evicts a session.
 - A mistyped `/fledge` command says so and lists the commands, instead of asking for a skill name, and
   `/fledge protect` says when Hermes has no skill with that name.
+- `/fledge diff` shows a held full rewrite as the rewrite it is. When the model sent it as a `patch` with the
+  whole file, the preview said the patch would fail, though approving it replaced the file.
 
 ## 0.1.0 — 2026-11-05
 

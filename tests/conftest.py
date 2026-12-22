@@ -82,6 +82,9 @@ class FakeBridge:
             return f"{action.capitalize()}d 1 skills write(s)." if action == "approve" else f"Rejected pending skills write '{pid}'."
         return f"# Pending skill write {pid}: diff"
 
+    def rewrite_diff(self, pending_id: str) -> str | None:
+        return None
+
     def skill_gist(self, action: str, name: str, op: dict[str, Any]) -> str:
         return f"{action} '{name}'"
 

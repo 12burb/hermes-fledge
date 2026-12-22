@@ -40,6 +40,26 @@ def test_staging_payload_matches_hermes_replay_shapes():
     assert payload_digest(payload) == payload_digest(dict(payload))
 
 
+def test_full_rewrite_sent_as_patch_is_queued_as_edit():
+    """Hermes takes patch + content as a full rewrite; its queue only previews that under the name 'edit'."""
+    text = "---\nname: lights\n---\nnew body"
+    lone = {"operations": [{"action": "patch", "name": "home/lights", "content": text}]}
+    ops, batch = parse_ops(lone)
+    assert staging_payload(lone, ops, batch) == {"action": "edit", "name": "home/lights", "content": text}
+    assert lone["operations"][0]["action"] == "patch", "the model's own arguments are left alone"
+    # Hermes takes no 'edit' inside operations[], so approving a longer batch needs it exactly as sent.
+    several = {"operations": [lone["operations"][0], PATCH_FLAT]}
+    ops, batch = parse_ops(several)
+    assert staging_payload(several, ops, batch) == {"action": "batch", "operations": several["operations"]}
+    flat = {"action": "patch", "name": "home/lights", "content": text}
+    ops, batch = parse_ops(flat)
+    assert staging_payload(flat, ops, batch) == {"action": "edit", "name": "home/lights", "content": text}
+    # Both shapes at once is an error Hermes explains on approval; it must not turn into a silent rewrite.
+    both = dict(flat, old_string="a", new_string="b")
+    ops, batch = parse_ops(both)
+    assert staging_payload(both, ops, batch)["action"] == "patch"
+
+
 def _decide(args, *, origin="review", verdict=BAD, tuned=(), settings=None, unattended=False):
     ops, _ = parse_ops(args)
     return decide(ops, origin=origin, verdict=verdict, hand_tuned=list(tuned), settings=settings or Settings(),

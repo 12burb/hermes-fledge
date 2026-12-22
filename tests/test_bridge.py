@@ -1,6 +1,9 @@
 """The real bridge degrades feature by feature when Hermes internals are missing or move (here Hermes is
 not installed at all), and never raises into the engine."""
 
+import sys
+import types
+
 from fledge.bridge import HermesBridge
 
 
@@ -9,6 +12,7 @@ def test_bridge_degrades_without_hermes(isolated_home, tmp_path):
     assert bridge.write_origin() == "unknown"
     assert bridge.stage_skill_write({"action": "create"}, "x") is None
     assert bridge.pending_ids() is None
+    assert bridge.rewrite_diff("p1") is None
     assert bridge.archive_skill("x")[0] is False
     assert bridge.set_locked("x", True) is False
     assert bridge.created_by("x") == ""
@@ -199,3 +203,24 @@ def test_settings_are_read_per_profile(profiles):
     assert loader.get().mode == "enforce"
     profiles.switch("alpha")
     assert loader.get().mode == "off"
+
+
+def test_rewrite_in_a_longer_batch_is_previewed_as_a_rewrite(monkeypatch):
+    """Hermes previews patch + content as a failed patch; the queued write itself must stay as sent."""
+    rewrite = {"action": "patch", "name": "lights", "content": "new body"}
+    patch = {"action": "patch", "name": "lights", "old_string": "a", "new_string": "b"}
+    queue = {"p1": {"id": "p1", "summary": "two ops", "payload": {"action": "batch", "operations": [rewrite, patch]}},
+             "p2": {"id": "p2", "summary": "one op", "payload": {"action": "batch", "operations": [patch]}}}
+    fake = types.ModuleType("tools.write_approval")
+    fake.SKILLS = "skills"
+    fake.get_pending = lambda subsystem, pending_id: queue.get(pending_id)
+    fake.skill_pending_diff = lambda record: ",".join(op["action"] for op in record["payload"]["operations"])
+    tools = types.ModuleType("tools")
+    tools.write_approval = fake
+    monkeypatch.setitem(sys.modules, "tools", tools)
+    monkeypatch.setitem(sys.modules, "tools.write_approval", fake)
+    bridge = HermesBridge()
+    assert bridge.rewrite_diff("p1") == "# Pending skill write p1: two ops\n\nedit,patch"
+    assert rewrite["action"] == "patch"
+    assert bridge.rewrite_diff("p2") is None, "nothing to correct: Hermes' own preview is right"
+    assert bridge.rewrite_diff("gone") is None

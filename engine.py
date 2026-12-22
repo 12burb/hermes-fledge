@@ -24,6 +24,7 @@ from .gate import (
     PROTECTED,
     Decision,
     SkillOp,
+    as_edit,
     decide,
     mutating_ops,
     parse_ops,
@@ -438,7 +439,7 @@ class Fledge:
             names = ", ".join(sorted({o.name for o in ops}))
             return f"batch({len(ops)} ops: {acts}) on {names}"
         op = ops[0]
-        return self.bridge.skill_gist(op.action, op.raw_name or op.name, op.op)
+        return self.bridge.skill_gist(as_edit(op.op).get("action") or op.action, op.raw_name or op.name, op.op)
 
     # ============================================================================================
     # Probation
@@ -593,7 +594,9 @@ class Fledge:
         if pending_id not in waiting and \
                 not any(h.get("pending_id") == pending_id for h in self.ledger.recent_holds(500)):
             return f"Fledge has no held write '{pending_id}'. Other pending writes: /skills pending (CLI)."
-        result = self.bridge.pending_command([action, pending_id])
+        result = self.bridge.rewrite_diff(pending_id) if action == "diff" else None
+        if result is None:
+            result = self.bridge.pending_command([action, pending_id])
         if result is None:
             return f"Fledge can't reach Hermes' review queue here. In the Hermes CLI run: /skills {action} {pending_id}"
         if action in ("approve", "reject"):
