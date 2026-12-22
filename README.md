@@ -80,7 +80,7 @@ hermes fledge scan      # optional: fingerprint existing skills so later hand ed
 ```
 
 This installs the latest commit from this repository; Hermes warns that it is a custom source. Fledge is also
-in the Hermes plugin catalog: `hermes plugins install fledge --enable` installs the catalog-reviewed commit
+in the [Hermes plugin marketplace](https://hermesagent.com/marketplace/fledge): `hermes plugins install fledge --enable` installs the catalog-reviewed commit
 instead, with no warning.
 
 Start a new session (or restart the gateway). `/fledge doctor` shows which Hermes features Fledge can reach.
