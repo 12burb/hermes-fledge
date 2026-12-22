@@ -1,8 +1,12 @@
-# 🪶 Fledge
+# 🪶 Fledge: a skill quality gate for Hermes Agent
 
 [![tests](https://github.com/12burb/hermes-fledge/actions/workflows/tests.yml/badge.svg)](https://github.com/12burb/hermes-fledge/actions/workflows/tests.yml)
 
-**Skills have to earn their wings.** A [Hermes Agent](https://github.com/NousResearch/hermes-agent) plugin that gates self-learned skill saves on evidence from the run they came from.
+**Skills have to earn their wings.** Fledge is a free, open-source plugin for [Hermes Agent](https://github.com/NousResearch/hermes-agent) that checks the skills your agent teaches itself before they are saved. It holds the ones learned from a run that went wrong, puts new ones on probation, and stops the agent from overwriting skills you edited by hand.
+
+```bash
+hermes plugins install 12burb/hermes-fledge --enable
+```
 
 <!-- DEMO VIDEO: add the link to the demo video post here once it is public, e.g. "Demo: <link> (80 s)". -->
 
@@ -76,7 +80,7 @@ hermes fledge scan      # optional: fingerprint existing skills so later hand ed
 ```
 
 This installs the latest commit from this repository; Hermes warns that it is a custom source. Fledge is also
-in the Hermes plugin catalog: `hermes plugins install fledge --enable` installs the catalog-reviewed commit
+in the [Hermes plugin marketplace](https://hermesagent.com/marketplace/fledge): `hermes plugins install fledge --enable` installs the catalog-reviewed commit
 instead, with no warning.
 
 Start a new session (or restart the gateway). `/fledge doctor` shows which Hermes features Fledge can reach.
