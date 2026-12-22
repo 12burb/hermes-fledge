@@ -25,6 +25,8 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
+from .gate import as_edit, is_full_rewrite
+
 logger = logging.getLogger(__name__)
 
 PLUGIN_NAME = "fledge"
@@ -146,6 +148,23 @@ class HermesBridge:
             from hermes_cli.write_approval_commands import handle_pending_subcommand
             result = handle_pending_subcommand("skills", [str(a) for a in args])
             return None if result is None else str(result)
+        except Exception as exc:
+            self._fail("pending queue", exc)
+            return None
+
+    def rewrite_diff(self, pending_id: str) -> str | None:
+        """The diff of a held batch that has a full rewrite in it, which Hermes' own preview shows as a failed
+        patch (see ``gate.as_edit``). None for anything else, or when the queue can't be read."""
+        try:
+            from tools import write_approval as wa
+            record = wa.get_pending(wa.SKILLS, pending_id) or {}
+            payload = record.get("payload") or {}
+            ops = [op for op in payload.get("operations") or [] if isinstance(op, dict)]
+            if not any(is_full_rewrite(op) for op in ops):
+                return None
+            shown = {**record, "payload": {**payload, "operations": [as_edit(op) for op in ops]}}
+            return (f"# Pending skill write {pending_id}: {record.get('summary', '')}\n\n"
+                    + str(wa.skill_pending_diff(shown)))
         except Exception as exc:
             self._fail("pending queue", exc)
             return None

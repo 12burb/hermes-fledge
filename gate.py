@@ -59,14 +59,28 @@ def parse_ops(args: Any) -> tuple[list[SkillOp], bool]:
     return [SkillOp(action, skill_key(raw), raw, {k: v for k, v in args.items() if k != "operations"})], False
 
 
+def is_full_rewrite(op: dict[str, Any]) -> bool:
+    """A ``patch`` that carries the whole new file: Hermes replaces SKILL.md with it, as ``edit`` does."""
+    return bool(op.get("action") == "patch" and op.get("content")
+                and not op.get("old_string") and op.get("new_string") is None)
+
+
+def as_edit(op: dict[str, Any]) -> dict[str, Any]:
+    """``edit`` is Hermes' own name for a full rewrite and lands the same way. Its pending diff reads a
+    ``patch`` as old_string/new_string only, so a rewrite left under that name previews as a failed patch."""
+    return {**op, "action": "edit"} if is_full_rewrite(op) else op
+
+
 def staging_payload(args: dict[str, Any], ops: list[SkillOp], batch_shape: bool) -> dict[str, Any]:
-    """The exact payload Hermes' ``/skills approve`` replays (mirrors core's own staging shapes)."""
-    if batch_shape:
-        return {"action": "batch", "operations": [dict(o.op) for o in ops]}
+    """The payload Hermes' ``/skills approve`` replays (mirrors core's own staging shapes)."""
     op = ops[0]
+    if batch_shape:
+        if len(ops) > 1 or not is_full_rewrite(op.op):  # ``edit`` is not batchable: only a lone op converts
+            return {"action": "batch", "operations": [dict(o.op) for o in ops]}
+        args = op.op
     payload: dict[str, Any] = {"action": op.action, "name": op.raw_name}
     payload.update({k: args[k] for k in _FLAT_KEYS if args.get(k) is not None})
-    return payload
+    return as_edit(payload)
 
 
 def payload_digest(payload: dict[str, Any]) -> str:
