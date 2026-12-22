@@ -16,6 +16,8 @@ Fixes from a code review:
 - A failing chat notice after a write is staged can no longer fail the gate open (which saved the skill and
   left a copy in the queue).
 - The evidence tracker releases task ids when it evicts a session.
+- A mistyped `/fledge` command says so and lists the commands, instead of asking for a skill name, and
+  `/fledge protect` says when Hermes has no skill with that name.
 
 ## 0.1.0 — 2026-11-05
 

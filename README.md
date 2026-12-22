@@ -151,7 +151,7 @@ Fledge has no runtime dependencies beyond Hermes itself. The test suite needs on
 
 ```bash
 python -m pip install pytest pyyaml
-python -m pytest tests          # 153 tests
+python -m pytest tests
 ```
 
 With Hermes installed (`hermes` on your PATH), two more checks run against the real plugin loader from the
