@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from .gate import KIND_HAND_TUNED, Decision
+from .gate import KIND_BAD_RUN, KIND_HAND_TUNED, Decision
 from .settings import Settings
 
 HELP = """Fledge — skills have to earn their wings.
@@ -44,13 +44,33 @@ def _ago(at: float | None) -> str:
     return f"{delta // 86400}d ago"
 
 
+def _more(total: int, shown: int, where: str = "") -> list[str]:
+    """The line under a shortened list, so a long one never looks complete."""
+    return [f"  … and {total - shown} more{where}"] if total > shown else []
+
+
 # -- holds ------------------------------------------------------------------------------------------
+
+HOLD_TAG = "[fledge] "           # how Fledge's own writes are recognized in Hermes' queue
+_PROPOSAL = HOLD_TAG + "proposal: "
+_HELD = " — held: "
+
 
 def pending_summary(gist: str, decision: Decision) -> str:
     """One line for the /skills pending list."""
     if decision.kind == KIND_HAND_TUNED:
-        return f"[fledge] proposal: {gist} (you hand-tuned it)"
-    return f"[fledge] {gist} — held: {_short(decision.reasons)}"
+        return f"{_PROPOSAL}{gist} (you hand-tuned it)"
+    return f"{HOLD_TAG}{gist}{_HELD}{_short(decision.reasons)}"
+
+
+def read_pending_summary(summary: str) -> tuple[str, list[str]] | None:
+    """``(kind, reasons)`` read back from a :func:`pending_summary` line; None if Fledge didn't write it."""
+    if not summary.startswith(HOLD_TAG):
+        return None
+    if summary.startswith(_PROPOSAL):
+        return KIND_HAND_TUNED, ["it was edited by hand, so autonomous changes become proposals"]
+    _gist, found, reason = summary.rpartition(_HELD)
+    return KIND_BAD_RUN, [reason] if found else []
 
 
 def model_hold_message(decision: Decision, pending_id: str | None, *, repeat: bool = False) -> str:
@@ -111,32 +131,33 @@ def pending_list(holds: list[dict[str, Any]], *, queue_readable: bool) -> str:
     lines = [f"Held for your review ({len(holds)}):"]
     for h in holds[:15]:
         lines.append(f"  {h['pending_id']}  {_names(h['skills'])} — {_short(h['reasons'], 1)} ({_ago(h.get('at'))})")
+    lines += _more(len(holds), 15, ", listed here as you resolve these")
     lines.append("Inspect: /fledge diff ID · keep: /fledge approve ID · drop: /fledge reject ID")
     if not queue_readable:
         lines.append("(Hermes' queue could not be read, so some of these may already be resolved.)")
     return "\n".join(lines)
 
 
-def status(ledger: Any, settings: Settings, waiting: set | None = None) -> str:
+def status(ledger: Any, settings: Settings, holds: list[dict[str, Any]]) -> str:
     counts = ledger.counts()
     lines = [
         f"Fledge ({settings.mode}, {settings.strictness}) — "
         f"{counts['fledged']} fledged · {counts['fledgling']} on probation · "
         f"{counts['grounded'] + counts['archived']} grounded · {counts['human_tuned']} hand-tuned"
     ]
-    holds = [h for h in ledger.recent_holds(20)
-             if h.get("pending_id") and (waiting is None or h["pending_id"] in waiting)][:5]
     if holds:
         lines.append("Held for your review (/fledge pending):")
-        for h in holds:
-            pid = h.get("pending_id") or "not queued"
-            lines.append(f"  {pid}  {_names(h['skills'])} — {_short(h['reasons'], 1)} ({_ago(h.get('at'))})")
+        for h in holds[:5]:
+            lines.append(f"  {h['pending_id']}  {_names(h['skills'])} — {_short(h['reasons'], 1)} "
+                         f"({_ago(h.get('at'))})")
+        lines += _more(len(holds), 5, ": /fledge pending")
     fledglings = ledger.list_skills("fledgling", limit=6)
     if fledglings:
         lines.append("On probation:")
         for r in fledglings:
             lines.append(f"  {r['name']} — {r['clean_uses']} clean / {r['bad_uses']} bad of "
                          f"{settings.graduate_after} needed")
+        lines += _more(counts["fledgling"], len(fledglings))
     grounded = ledger.list_skills("grounded", limit=4) + ledger.list_skills("archived", limit=4)
     if grounded:
         lines.append("Grounded:")
@@ -148,7 +169,8 @@ def status(ledger: Any, settings: Settings, waiting: set | None = None) -> str:
         lines.append("Hand-tuned (autonomous rewrites become proposals): "
                      + ", ".join(r["name"] for r in tuned[:8]) + (" …" if len(tuned) > 8 else ""))
     if len(lines) == 1:
-        lines.append("Nothing to report yet. New skills will show up here once Hermes saves them.")
+        lines.append("Nothing is waiting for you." if counts["fledged"] else
+                     "Nothing to report yet. New skills will show up here once Hermes saves them.")
     lines.append("Details: /fledge skill NAME · help: /fledge help")
     return "\n".join(lines)
 

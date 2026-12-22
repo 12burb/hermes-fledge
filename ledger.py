@@ -193,6 +193,12 @@ class Ledger:
                      json.dumps(birth_reasons), agent_hash, now, name))
             return self.get_skill(name)  # type: ignore[return-value]
 
+    def put_back(self, record: dict[str, Any]) -> None:
+        """Restore a record exactly as an earlier :meth:`get_skill` returned it."""
+        row = {**record, "birth_reasons": json.dumps(record["birth_reasons"])}
+        self._exec(f"INSERT OR REPLACE INTO skills ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
+                   row.values())
+
     def set_hash(self, name: str, agent_hash: str) -> None:
         self._exec("UPDATE skills SET agent_hash = ?, updated_at = ? WHERE name = ?", (agent_hash, self._clock(), name))
 
@@ -269,19 +275,38 @@ class Ledger:
     # -- holds -------------------------------------------------------------------------------------
 
     def add_hold(self, *, pending_id: str, digest: str, kind: str, skills: list[str], session_id: str,
-                 origin: str, summary: str, reasons: list[str]) -> None:
-        self._exec(
+                 origin: str, summary: str, reasons: list[str], at: float | None = None) -> bool:
+        """Record a hold; False if this queue entry already has one (another process may adopt it first)."""
+        cur = self._exec(
             "INSERT INTO holds (pending_id, digest, kind, skills, session_id, origin, summary, reasons, at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?"
+            " WHERE ? = '' OR NOT EXISTS (SELECT 1 FROM holds WHERE pending_id = ?)",
             (pending_id, digest, kind, json.dumps(skills), session_id, origin, summary, json.dumps(reasons),
-             self._clock()))
+             self._clock() if at is None else at, pending_id, pending_id))
+        return bool(cur.rowcount)
+
+    def get_hold(self, pending_id: str) -> dict[str, Any] | None:
+        rows = self.holds_by_id([pending_id]) if pending_id else []
+        return rows[0] if rows else None
+
+    def holds_by_id(self, pending_ids: Iterable[str]) -> list[dict[str, Any]]:
+        """The holds behind these queue entries, newest first, however many holds came after them."""
+        ids = sorted(set(pending_ids))
+        rows: list[dict[str, Any]] = []
+        for start in range(0, len(ids), 500):  # SQLite caps the parameters of one statement
+            chunk = ids[start:start + 500]
+            rows += self._all(f"SELECT * FROM holds WHERE pending_id IN ({','.join('?' for _ in chunk)})", chunk)
+        return self._decode_holds(sorted(rows, key=lambda r: (r["at"], r["id"]), reverse=True))
 
     def find_hold(self, digest: str, within_seconds: float = 86400.0) -> dict[str, Any] | None:
         return self._one("SELECT * FROM holds WHERE digest = ? AND at >= ? ORDER BY at DESC LIMIT 1",
                          (digest, self._clock() - within_seconds))
 
     def recent_holds(self, limit: int = 10) -> list[dict[str, Any]]:
-        rows = self._all("SELECT * FROM holds ORDER BY at DESC, id DESC LIMIT ?", (limit,))
+        return self._decode_holds(self._all("SELECT * FROM holds ORDER BY at DESC, id DESC LIMIT ?", (limit,)))
+
+    @staticmethod
+    def _decode_holds(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         for r in rows:
             r["skills"] = json.loads(r.get("skills") or "[]")
             r["reasons"] = json.loads(r.get("reasons") or "[]")

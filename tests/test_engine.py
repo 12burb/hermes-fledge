@@ -765,3 +765,171 @@ def test_doctor_says_which_settings_it_ignored(engine, ctx):
     engine.settings_loader.invalidate()
     out = engine.command("doctor")
     assert "ignored" not in out and "mode=watch" in out
+
+
+# -- found in a multi-day live session (kills, restarts, a long queue) -----------------------------------
+
+def test_every_run_that_opens_a_skill_in_one_chat_counts(engine, bridge):
+    """Hermes fires "loaded" only the first time it serves a skill in a chat; later views get a stub."""
+    turn(engine, "t0", "sort the readings", [("terminal", "ok", "")])
+    review_save(engine, bridge)
+    stub = ('{"success": true, "status": "unchanged", "name": "pull-water-results", "dedup": true, '
+            '"content_returned": false}')
+    for n in (1, 2, 3):
+        engine.hook_pre_llm_call(session_id=SID, turn_id=f"t{n}", user_message="which site is first?", task_id=SID)
+        if n == 1:
+            engine.hook_on_skill_lifecycle(action="loaded", skill_name="pull-water-results", session_id=SID)
+        engine.hook_post_tool_call(tool_name="skill_view", args={"name": "pull-water-results"}, session_id=SID,
+                                   turn_id=f"t{n}", status="ok", result=stub)
+        engine.hook_on_session_end(session_id=SID, turn_id=f"t{n}", completed=True)
+    turn(engine, "t4", "thanks")
+    record = engine.ledger.get_skill("pull-water-results")
+    assert record["clean_uses"] == 3 and record["state"] == FLEDGED
+
+
+@pytest.mark.parametrize("result", ["not json", '["a list"]', '{"success": false, "name": "ghost"}', None])
+def test_a_skill_view_that_returned_no_skill_is_not_a_use(engine, result):
+    engine.hook_pre_llm_call(session_id=SID, turn_id="t1", user_message="hi", task_id=SID)
+    engine.hook_post_tool_call(tool_name="skill_view", args={"name": "ghost"}, session_id=SID, turn_id="t1",
+                               status="ok", result=result)
+    assert engine.ledger.list_skills() == []
+
+
+def test_a_deleted_skill_leaves_probation(engine, bridge):
+    turn(engine, "t1", "sort the readings", [("terminal", "ok", "")])
+    review_save(engine, bridge)
+    delete = {"operations": [{"action": "delete", "name": "pull-water-results"}]}
+    engine.hook_pre_llm_call(session_id=SID, turn_id="t2", user_message="delete that skill", task_id=SID)
+    engine.hook_post_tool_call(tool_name="skill_manage", args=delete, session_id=SID, turn_id="t2", status="ok")
+    assert engine.ledger.get_skill("pull-water-results") is not None  # Hermes still has it: nothing was deleted
+    bridge.missing.add("pull-water-results")
+    engine.hook_post_tool_call(tool_name="skill_manage", args=delete, session_id=SID, turn_id="t2", status="ok")
+    assert engine.ledger.get_skill("pull-water-results") is None
+    assert "0 on probation" in engine.command("status")
+
+
+def test_an_approved_delete_leaves_the_record_too_but_an_archived_skill_keeps_it(engine, bridge):
+    for name in ("old-notes", "kept-notes"):
+        engine.ledger.set_human_tuned(name, True)
+        bridge.missing.add(name)
+        engine.ledger.add_hold(pending_id=name, digest=name, kind="hand_tuned", skills=[name], session_id=SID,
+                               origin="review", summary="", reasons=[])
+        bridge.staged.append({"id": name, "payload": {}, "summary": ""})
+        bridge.pending.add(name)
+    engine.ledger.set_state("kept-notes", ARCHIVED, "archived")
+    engine.command("approve old-notes")
+    engine.command("approve kept-notes")
+    assert engine.ledger.get_skill("old-notes") is None
+    assert engine.ledger.get_skill("kept-notes")["state"] == ARCHIVED
+
+
+def test_a_second_approve_or_a_failed_one_is_not_logged_as_approved(engine, bridge, monkeypatch):
+    def approved():
+        return [e for e in engine.ledger.recent_events(50) if e["kind"] == "approved"]
+
+    turn(engine, "t1", "x", BAD_RUN)
+    review_save(engine, bridge)
+    with monkeypatch.context() as patched:  # Hermes could not apply it: the write stays in the queue
+        patched.setattr(bridge, "pending_command", lambda args: "Approved 0 skills write(s).\nFailed: p0001")
+        assert "Failed" in engine.command("approve p0001")
+    assert approved() == []
+    engine.command("approve p0001")
+    engine.command("approve p0001")
+    assert len(approved()) == 1
+
+
+def test_a_write_queued_just_before_hermes_was_killed_is_still_listed(engine, bridge):
+    """kill -9 between queueing the write and recording the hold: only Hermes' queue knows about it."""
+    turn(engine, "t1", "x", BAD_RUN)
+    review_save(engine, bridge)
+    bridge.staged[0].update(origin="background_review", created_at=engine._clock() - 7200)
+    engine.ledger._exec("DELETE FROM holds")
+    bridge.staged.append({"id": "other", "payload": {"action": "create", "name": "x"}, "summary": "create 'x'"})
+    bridge.pending.add("other")  # Hermes' own hold (skills.write_approval), not Fledge's
+    listed = engine.command("pending")
+    assert "(1):" in listed and "'pull-water-results' — terminal was still failing" in listed and "2h ago" in listed
+    assert "p0001" in engine.command("status")
+    assert "already holds" in review_save(engine, bridge)["message"]  # a retry is not queued twice
+    assert len([h for h in engine.ledger.recent_holds(9) if h["pending_id"] == "p0001"]) == 1
+
+
+def test_a_stray_proposal_for_a_hand_edited_skill_keeps_its_kind(engine, bridge):
+    bridge.staged.append({"id": "p9", "summary": "[fledge] proposal: patch 'lights' (you hand-tuned it)",
+                          "payload": {"action": "patch", "name": "home/lights", "old_string": "a", "new_string": "b"}})
+    bridge.pending.add("p9")
+    engine.command("pending")
+    hold = engine.ledger.get_hold("p9")
+    assert hold["kind"] == "hand_tuned" and hold["skills"] == ["lights"]
+
+
+def test_an_old_hold_stays_listed_behind_many_newer_ones(engine, bridge):
+    def hold(pid, waiting):
+        engine.ledger.add_hold(pending_id=pid, digest=pid, kind="bad_run", skills=[f"skill-{pid}"], session_id=SID,
+                               origin="review", summary="", reasons=["exit 1"])
+        if waiting:
+            bridge.staged.append({"id": pid, "payload": {}, "summary": ""})
+            bridge.pending.add(pid)
+
+    hold("oldest", True)
+    for n in range(60):
+        hold(f"done-{n}", False)
+    assert "oldest" in engine.command("status") and "oldest" in engine.command("pending")
+    for n in range(20):
+        hold(f"new-{n}", True)
+    listed = engine.command("pending")
+    assert "(21):" in listed and "… and 6 more" in listed
+    assert "… and 16 more: /fledge pending" in engine.command("status")
+
+
+def test_status_says_when_the_probation_list_is_cut(engine):
+    for n in range(8):
+        engine.ledger.ensure_skill(f"s{n}", FLEDGLING)
+    assert "… and 2 more" in engine.command("status")
+
+
+def batch(engine, bridge, landed_ops, origin="review"):
+    """A 3-op batch whose last op fails: Hermes fires an event per applied op, then rolls everything back."""
+    args = {"operations": [{"action": "create", "name": "merge-csv", "content": "x"},
+                           {"action": "patch", "name": "pull-water-results", "old_string": "a", "new_string": "b"},
+                           {"action": "patch", "name": "pull-water-results", "old_string": "gone", "new_string": "c"}]}
+    bridge.origin = origin
+    assert engine.hook_pre_tool_call(tool_name="skill_manage", args=args, session_id=SID) is None
+    for action, name in [("created", "merge-csv"), ("patched", "pull-water-results")][:landed_ops]:
+        engine.hook_on_skill_lifecycle(action=action, skill_name=name, session_id=SID)
+    engine.hook_post_tool_call(tool_name="skill_manage", args=args, session_id=SID, status="error",
+                               error_message="batch aborted, all touched skills rolled back")
+    bridge.origin = "foreground"
+
+
+@pytest.mark.parametrize("origin", ["review", "foreground"])
+def test_a_rolled_back_batch_leaves_no_trace_on_probation(engine, bridge, origin):
+    turn(engine, "t1", "sort the readings", [("terminal", "ok", "")])
+    review_save(engine, bridge)
+    engine.command("release pull-water-results")
+    before = engine.ledger.get_skill("pull-water-results")
+    batch(engine, bridge, 2, origin)
+    assert engine.ledger.get_skill("merge-csv") is None
+    assert engine.ledger.get_skill("pull-water-results") == before and before["state"] == FLEDGED
+    # The ops that never ran are not still expected: a write you approve now is yours, not that run's.
+    engine.hook_on_skill_lifecycle(action="patched", skill_name="pull-water-results", session_id=SID)
+    assert engine.ledger.get_skill("pull-water-results")["birth_level"] == "approved"
+
+
+def test_an_approve_that_hermes_rolls_back_leaves_the_records_alone(engine, bridge, monkeypatch):
+    turn(engine, "t1", "x", BAD_RUN)
+    review_save(engine, bridge)
+
+    def fails(args):
+        engine.hook_on_skill_lifecycle(action="created", skill_name="pull-water-results")
+        return "Approved 0 skills write(s).\nFailed:\n  p0001: batch aborted, all touched skills rolled back."
+
+    monkeypatch.setattr(bridge, "pending_command", fails)
+    assert "Failed" in engine.command("approve p0001")
+    assert engine.ledger.get_skill("pull-water-results") is None and "p0001" in engine.command("pending")
+
+
+def test_status_does_not_say_nothing_happened_yet_once_skills_have_graduated(engine):
+    assert "Nothing to report yet" in engine.command("status")
+    engine.ledger.ensure_skill("csv-cleaner", FLEDGED)
+    status = engine.command("status")
+    assert "1 fledged" in status and "Nothing to report yet" not in status

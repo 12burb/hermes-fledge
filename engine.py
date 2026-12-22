@@ -59,6 +59,18 @@ def _tool_output(result: Any) -> str:
     return ""
 
 
+def _viewed_skill(result: Any) -> str:
+    """The skill a successful ``skill_view`` returned, else ''."""
+    if isinstance(result, str):
+        try:
+            result = json.loads(result)
+        except ValueError:
+            return ""
+    if not isinstance(result, dict) or not result.get("success"):
+        return ""
+    return skill_key(result.get("name") or "")
+
+
 def _safe(fn: Callable) -> Callable:
     """Observer wrapper: never let an exception escape into Hermes."""
     @functools.wraps(fn)
@@ -86,6 +98,8 @@ class Fledge:
         # skill name -> (session_id, turn_id, origin, at, ops_left) for writes Fledge let through and is
         # expecting; a batch with several ops on one skill fires one lifecycle event per op.
         self._inflight: dict[str, tuple] = {}
+        # skill name -> its record before such a write (None: no record yet), to undo a rolled-back batch.
+        self._before: dict[str, dict[str, Any] | None] = {}
 
     @property
     def s(self) -> Settings:
@@ -124,7 +138,11 @@ class Fledge:
     def hook_post_tool_call(self, tool_name: str = "", args: Any = None, session_id: str = "", task_id: str = "",
                           turn_id: str = "", status: str = "", error_type: Any = None, error_message: Any = None,
                           result: Any = None, **_: Any) -> None:
-        if not self.s.active or not self._foreground():
+        if not self.s.active:
+            return
+        if tool_name == "skill_manage":
+            self._finish_write(parse_ops(args)[0], landed=(status or "ok") == "ok")  # the review fork's too
+        if not self._foreground():
             return
         sid = self.tracker.resolve_session(session_id, task_id, turn_id)
         captured = []
@@ -139,7 +157,14 @@ class Fledge:
         else:
             self.tracker.record_tool(sid, turn_id, tool_name, status or "ok", str(error_message or error_type or ""),
                                      key=command_key(tool_name, args))
-        if tool_name in FILE_WRITE_TOOLS and (status or "ok") == "ok" and isinstance(args, dict):
+        ok = (status or "ok") == "ok"
+        if ok and tool_name == "skill_view":
+            # Hermes fires its "loaded" event only when it serves the text: opening the same skill again later
+            # in a chat gets an "unchanged" note and no event, but that run used the skill all the same.
+            self._note_use(sid, _viewed_skill(result))
+        if ok and tool_name == "skill_manage":
+            self._drop_deleted([o.name for o in parse_ops(args)[0] if o.action == "delete"])
+        if ok and tool_name in FILE_WRITE_TOOLS and isinstance(args, dict):
             # The agent edited a skill file directly: that is an agent write, not a hand edit.
             hit = self.bridge.skill_for_path(str(args.get("path") or args.get("file_path") or ""))
             if hit is not None:
@@ -213,9 +238,7 @@ class Fledge:
         elif action == "loaded":
             if origin in (ORIGIN_REVIEW, ORIGIN_OTHER):
                 return  # the review fork reading a skill is not a use
-            sid = self.tracker.resolve_session(session_id, task_id)
-            if self.tracker.record_skill_use(sid, name) and self.ledger.get_skill(name) is None:
-                self.ledger.ensure_skill(name, VETERAN)
+            self._note_use(self.tracker.resolve_session(session_id, task_id), name)
         elif action == "archived":
             if self.ledger.get_skill(name) is not None:
                 self.ledger.set_state(name, ARCHIVED, "archived")
@@ -223,6 +246,45 @@ class Fledge:
             if self.ledger.get_skill(name) is not None:
                 self.ledger.restart_probation(name, "restored: back on probation")
                 self.ledger.add_event("restored", name, "back on probation")
+
+    def _note_use(self, sid: str, name: str) -> None:
+        if name and self.tracker.record_skill_use(sid, name) and self.ledger.get_skill(name) is None:
+            self.ledger.ensure_skill(name, VETERAN)
+
+    def _drop_deleted(self, names: list[str]) -> None:
+        """Hermes reports no lifecycle event for a plain delete: without this the skill stays "on probation"
+        for good, and a later skill of the same name would inherit its record. (A background pass archives
+        instead of deleting; that has its own event, and an archived skill keeps its record.)"""
+        for name in names:
+            record = self.ledger.get_skill(name) if name else None
+            if record is not None and record["state"] != ARCHIVED and self.bridge.skill_missing(name):
+                self.ledger.forget(name)
+                self.ledger.add_event("deleted", name, "the skill was deleted")
+
+    @_safe
+    def _finish_write(self, ops: list[SkillOp], *, landed: bool) -> None:
+        """A gated skill_manage call is over: nothing more is expected from it, and a failed one is undone."""
+        names = sorted({o.name for o in mutating_ops(ops)})
+        with self._lock:
+            for name in names:
+                self._inflight.pop(name, None)
+            before = {name: self._before.pop(name) for name in names if name in self._before}
+        if not landed:
+            self._undo_unlanded(before)
+
+    def _undo_unlanded(self, before: dict[str, dict[str, Any] | None]) -> None:
+        """Hermes applies a batch op by op, firing a lifecycle event for each, and rolls every skill back when a
+        later op fails. Put the records back too: the write must not leave a skill that does not exist on
+        probation, or cost a fledged one its wings."""
+        for name, old in before.items():
+            now = self.ledger.get_skill(name)
+            if now is None or (old is not None and old["generation"] == now["generation"]):
+                continue  # no part of it was recorded
+            if old is None:
+                self.ledger.forget(name)
+            else:
+                self.ledger.put_back(old)
+            self.ledger.add_event("rolled-back", name, "the write failed part way and Hermes undid it")
 
     def _register_write(self, name: str, action: str, origin: str, sid: str, provenance: str) -> None:
         with self._lock:
@@ -338,6 +400,11 @@ class Fledge:
             counts: dict[str, int] = {}
             for op in targets:
                 counts[op.name] = counts.get(op.name, 0) + 1
+            for name in counts:
+                try:
+                    self._before[name] = self.ledger.get_skill(name)
+                except Exception:  # bookkeeping only: never let it decide whether the write goes through
+                    self._before.pop(name, None)
             for name, ops_left in counts.items():
                 self._inflight[name] = (sid, turn.turn_id if turn else "", origin, now, ops_left)
 
@@ -397,6 +464,9 @@ class Fledge:
             payload["name"] = args["name"]
         digest = payload_digest(payload)
         previous = self.ledger.find_hold(digest)
+        if previous is None:
+            self._adopt_strays(self.bridge.pending_records())
+            previous = self.ledger.find_hold(digest)
         if previous is not None and previous.get("pending_id"):
             waiting = self.bridge.pending_ids()
             if waiting is None or previous["pending_id"] in waiting:
@@ -432,6 +502,21 @@ class Fledge:
         except Exception:
             logger.warning("fledge: could not post the notice for hold %s", pending_id, exc_info=True)
         return {"action": "block", "message": report.model_hold_message(decision, pending_id)}
+
+    @_safe
+    def _adopt_strays(self, queue: list[dict[str, Any]] | None) -> None:
+        """Hermes was killed, or Fledge's database was busy, between queueing a held write and recording the
+        hold: the write waits in Hermes' queue, but /fledge would not list it. Record it from the queue."""
+        ours = {str(r["id"]): r for r in queue or [] if str(r.get("summary") or "").startswith(report.HOLD_TAG)}
+        known = {h["pending_id"] for h in self.ledger.holds_by_id(ours)}
+        for pending_id in ours.keys() - known:
+            record, payload = ours[pending_id], ours[pending_id].get("payload") or {}
+            kind, reasons = report.read_pending_summary(record["summary"])
+            skills = sorted({o.name for o in parse_ops(payload)[0] if o.name})
+            if self.ledger.add_hold(pending_id=pending_id, digest=payload_digest(payload), kind=kind, skills=skills,
+                                    session_id="", origin=str(record.get("origin") or ""), reasons=reasons,
+                                    summary=record["summary"], at=record.get("created_at")):
+                self.ledger.add_event("held", ",".join(skills), f"{kind}: found in Hermes' queue as {pending_id}")
 
     def _gist(self, ops: list[SkillOp], batch: bool) -> str:
         if batch and len(ops) > 1:
@@ -538,7 +623,7 @@ class Fledge:
         sub = parts[0].lower() if parts else "status"
         arg = " ".join(parts[1:]).strip()
         if sub in ("status", ""):
-            return report.status(self.ledger, self.s, self.bridge.pending_ids())
+            return report.status(self.ledger, self.s, self._waiting_holds()[0])
         if sub in ("help", "-h", "--help"):
             return report.HELP
         if sub == "doctor":
@@ -580,27 +665,44 @@ class Fledge:
         return report.HELP
 
     def _pending(self) -> str:
-        waiting = self.bridge.pending_ids()
-        holds = [h for h in self.ledger.recent_holds(50) if h.get("pending_id")
-                 and (waiting is None or h["pending_id"] in waiting)]
-        return report.pending_list(holds, queue_readable=waiting is not None)
+        holds, queue_readable = self._waiting_holds()
+        return report.pending_list(holds, queue_readable=queue_readable)
+
+    def _waiting_holds(self) -> tuple[list[dict[str, Any]], bool]:
+        """Every Fledge hold still in Hermes' queue, newest first, and whether that queue could be read."""
+        queue = self.bridge.pending_records()
+        if queue is None:
+            return [h for h in self.ledger.recent_holds(50) if h.get("pending_id")], False
+        self._adopt_strays(queue)
+        return self.ledger.holds_by_id(str(r["id"]) for r in queue), True
 
     def _review(self, action: str, pending_id: str) -> str:
         """diff / approve / reject one of Fledge's holds through Hermes' own /skills handler."""
         pending_id = pending_id.split()[0] if pending_id else ""
         if not pending_id:
             return f"Usage: /fledge {action} ID (see /fledge pending)"
-        waiting = self.bridge.pending_ids() or set()
-        if pending_id not in waiting and \
-                not any(h.get("pending_id") == pending_id for h in self.ledger.recent_holds(500)):
+        queue = self.bridge.pending_records()
+        self._adopt_strays(queue)
+        waiting = None if queue is None else {str(r["id"]) for r in queue}
+        hold = self.ledger.get_hold(pending_id)
+        if pending_id not in (waiting or ()) and hold is None:
             return f"Fledge has no held write '{pending_id}'. Other pending writes: /skills pending (CLI)."
+        before = {name: self.ledger.get_skill(name) for name in hold["skills"]} \
+            if action == "approve" and hold is not None else {}
         result = self.bridge.rewrite_diff(pending_id) if action == "diff" else None
         if result is None:
             result = self.bridge.pending_command([action, pending_id])
         if result is None:
             return f"Fledge can't reach Hermes' review queue here. In the Hermes CLI run: /skills {action} {pending_id}"
-        if action in ("approve", "reject"):
+        if action not in ("approve", "reject") or not (waiting is None or pending_id in waiting):
+            return result
+        if pending_id in (self.bridge.pending_ids() or ()):
+            self._undo_unlanded(before)  # Hermes could not apply it, so it kept it in the queue
+        else:
+            # Log it only if it happened: a second approve, or one Hermes could not apply, changes nothing.
             self.ledger.add_event({"approve": "approved", "reject": "rejected"}[action], "", pending_id)
+            if action == "approve" and hold is not None:
+                self._drop_deleted(hold["skills"])  # an approved delete
         return result
 
     def set_mode(self, mode: str) -> str:

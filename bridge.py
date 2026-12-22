@@ -130,14 +130,19 @@ class HermesBridge:
             self._fail("pending queue", exc)
             return None
 
-    def pending_ids(self) -> set | None:
-        """Ids still waiting in the /skills pending queue (None if the queue can't be read)."""
+    def pending_records(self) -> list[dict[str, Any]] | None:
+        """Hermes' records still waiting in the /skills pending queue (None if the queue can't be read)."""
         try:
             from tools import write_approval as wa
-            return {str(r.get("id")) for r in wa.list_pending(wa.SKILLS)}
+            return [r for r in wa.list_pending(wa.SKILLS) if r.get("id")]
         except Exception as exc:
             self._fail("pending queue", exc)
             return None
+
+    def pending_ids(self) -> set | None:
+        """Ids still waiting in the /skills pending queue (None if the queue can't be read)."""
+        records = self.pending_records()
+        return None if records is None else {str(r["id"]) for r in records}
 
     def pending_command(self, args: list) -> str | None:
         """Run Hermes' own ``/skills pending|diff|approve|reject`` handler (None if unavailable).
