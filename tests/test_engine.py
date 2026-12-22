@@ -926,3 +926,10 @@ def test_an_approve_that_hermes_rolls_back_leaves_the_records_alone(engine, brid
     monkeypatch.setattr(bridge, "pending_command", fails)
     assert "Failed" in engine.command("approve p0001")
     assert engine.ledger.get_skill("pull-water-results") is None and "p0001" in engine.command("pending")
+
+
+def test_status_does_not_say_nothing_happened_yet_once_skills_have_graduated(engine):
+    assert "Nothing to report yet" in engine.command("status")
+    engine.ledger.ensure_skill("csv-cleaner", FLEDGED)
+    status = engine.command("status")
+    assert "1 fledged" in status and "Nothing to report yet" not in status

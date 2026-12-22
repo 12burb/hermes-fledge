@@ -169,7 +169,8 @@ def status(ledger: Any, settings: Settings, holds: list[dict[str, Any]]) -> str:
         lines.append("Hand-tuned (autonomous rewrites become proposals): "
                      + ", ".join(r["name"] for r in tuned[:8]) + (" …" if len(tuned) > 8 else ""))
     if len(lines) == 1:
-        lines.append("Nothing to report yet. New skills will show up here once Hermes saves them.")
+        lines.append("Nothing is waiting for you." if counts["fledged"] else
+                     "Nothing to report yet. New skills will show up here once Hermes saves them.")
     lines.append("Details: /fledge skill NAME · help: /fledge help")
     return "\n".join(lines)
 

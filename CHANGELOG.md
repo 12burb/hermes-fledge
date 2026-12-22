@@ -33,6 +33,7 @@ Fixes from a long live session (many chats, restarts and `kill -9` in the middle
 - A deleted skill leaves probation, instead of being listed there for good.
 - A batch that fails part way leaves no trace on probation. Hermes rolls every skill back, but Fledge had already
   recorded the ops that ran: a skill that was never saved showed up on probation, and a fledged one went back.
+- `/fledge` no longer says "nothing to report yet" when every skill has graduated.
 - Approving an id twice, or an approve Hermes could not apply, is no longer logged as `approved`.
 
 ## 0.1.0 — 2026-11-05
