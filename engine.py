@@ -98,6 +98,8 @@ class Fledge:
         # skill name -> (session_id, turn_id, origin, at, ops_left) for writes Fledge let through and is
         # expecting; a batch with several ops on one skill fires one lifecycle event per op.
         self._inflight: dict[str, tuple] = {}
+        # skill name -> its record before such a write (None: no record yet), to undo a rolled-back batch.
+        self._before: dict[str, dict[str, Any] | None] = {}
 
     @property
     def s(self) -> Settings:
@@ -136,7 +138,11 @@ class Fledge:
     def hook_post_tool_call(self, tool_name: str = "", args: Any = None, session_id: str = "", task_id: str = "",
                           turn_id: str = "", status: str = "", error_type: Any = None, error_message: Any = None,
                           result: Any = None, **_: Any) -> None:
-        if not self.s.active or not self._foreground():
+        if not self.s.active:
+            return
+        if tool_name == "skill_manage":
+            self._finish_write(parse_ops(args)[0], landed=(status or "ok") == "ok")  # the review fork's too
+        if not self._foreground():
             return
         sid = self.tracker.resolve_session(session_id, task_id, turn_id)
         captured = []
@@ -255,6 +261,31 @@ class Fledge:
                 self.ledger.forget(name)
                 self.ledger.add_event("deleted", name, "the skill was deleted")
 
+    @_safe
+    def _finish_write(self, ops: list[SkillOp], *, landed: bool) -> None:
+        """A gated skill_manage call is over: nothing more is expected from it, and a failed one is undone."""
+        names = sorted({o.name for o in mutating_ops(ops)})
+        with self._lock:
+            for name in names:
+                self._inflight.pop(name, None)
+            before = {name: self._before.pop(name) for name in names if name in self._before}
+        if not landed:
+            self._undo_unlanded(before)
+
+    def _undo_unlanded(self, before: dict[str, dict[str, Any] | None]) -> None:
+        """Hermes applies a batch op by op, firing a lifecycle event for each, and rolls every skill back when a
+        later op fails. Put the records back too: the write must not leave a skill that does not exist on
+        probation, or cost a fledged one its wings."""
+        for name, old in before.items():
+            now = self.ledger.get_skill(name)
+            if now is None or (old is not None and old["generation"] == now["generation"]):
+                continue  # no part of it was recorded
+            if old is None:
+                self.ledger.forget(name)
+            else:
+                self.ledger.put_back(old)
+            self.ledger.add_event("rolled-back", name, "the write failed part way and Hermes undid it")
+
     def _register_write(self, name: str, action: str, origin: str, sid: str, provenance: str) -> None:
         with self._lock:
             inflight = self._inflight.pop(name, None)
@@ -369,6 +400,11 @@ class Fledge:
             counts: dict[str, int] = {}
             for op in targets:
                 counts[op.name] = counts.get(op.name, 0) + 1
+            for name in counts:
+                try:
+                    self._before[name] = self.ledger.get_skill(name)
+                except Exception:  # bookkeeping only: never let it decide whether the write goes through
+                    self._before.pop(name, None)
             for name, ops_left in counts.items():
                 self._inflight[name] = (sid, turn.turn_id if turn else "", origin, now, ops_left)
 
@@ -645,17 +681,24 @@ class Fledge:
         pending_id = pending_id.split()[0] if pending_id else ""
         if not pending_id:
             return f"Usage: /fledge {action} ID (see /fledge pending)"
-        waiting = self.bridge.pending_ids()
+        queue = self.bridge.pending_records()
+        self._adopt_strays(queue)
+        waiting = None if queue is None else {str(r["id"]) for r in queue}
         hold = self.ledger.get_hold(pending_id)
         if pending_id not in (waiting or ()) and hold is None:
             return f"Fledge has no held write '{pending_id}'. Other pending writes: /skills pending (CLI)."
+        before = {name: self.ledger.get_skill(name) for name in hold["skills"]} \
+            if action == "approve" and hold is not None else {}
         result = self.bridge.rewrite_diff(pending_id) if action == "diff" else None
         if result is None:
             result = self.bridge.pending_command([action, pending_id])
         if result is None:
             return f"Fledge can't reach Hermes' review queue here. In the Hermes CLI run: /skills {action} {pending_id}"
-        if action in ("approve", "reject") and (waiting is None or pending_id in waiting) \
-                and pending_id not in (self.bridge.pending_ids() or ()):
+        if action not in ("approve", "reject") or not (waiting is None or pending_id in waiting):
+            return result
+        if pending_id in (self.bridge.pending_ids() or ()):
+            self._undo_unlanded(before)  # Hermes could not apply it, so it kept it in the queue
+        else:
             # Log it only if it happened: a second approve, or one Hermes could not apply, changes nothing.
             self.ledger.add_event({"approve": "approved", "reject": "rejected"}[action], "", pending_id)
             if action == "approve" and hold is not None:

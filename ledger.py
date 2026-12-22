@@ -193,6 +193,12 @@ class Ledger:
                      json.dumps(birth_reasons), agent_hash, now, name))
             return self.get_skill(name)  # type: ignore[return-value]
 
+    def put_back(self, record: dict[str, Any]) -> None:
+        """Restore a record exactly as an earlier :meth:`get_skill` returned it."""
+        row = {**record, "birth_reasons": json.dumps(record["birth_reasons"])}
+        self._exec(f"INSERT OR REPLACE INTO skills ({', '.join(row)}) VALUES ({', '.join('?' for _ in row)})",
+                   row.values())
+
     def set_hash(self, name: str, agent_hash: str) -> None:
         self._exec("UPDATE skills SET agent_hash = ?, updated_at = ? WHERE name = ?", (agent_hash, self._clock(), name))
 

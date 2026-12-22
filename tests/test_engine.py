@@ -885,3 +885,44 @@ def test_status_says_when_the_probation_list_is_cut(engine):
     for n in range(8):
         engine.ledger.ensure_skill(f"s{n}", FLEDGLING)
     assert "… and 2 more" in engine.command("status")
+
+
+def batch(engine, bridge, landed_ops, origin="review"):
+    """A 3-op batch whose last op fails: Hermes fires an event per applied op, then rolls everything back."""
+    args = {"operations": [{"action": "create", "name": "merge-csv", "content": "x"},
+                           {"action": "patch", "name": "pull-water-results", "old_string": "a", "new_string": "b"},
+                           {"action": "patch", "name": "pull-water-results", "old_string": "gone", "new_string": "c"}]}
+    bridge.origin = origin
+    assert engine.hook_pre_tool_call(tool_name="skill_manage", args=args, session_id=SID) is None
+    for action, name in [("created", "merge-csv"), ("patched", "pull-water-results")][:landed_ops]:
+        engine.hook_on_skill_lifecycle(action=action, skill_name=name, session_id=SID)
+    engine.hook_post_tool_call(tool_name="skill_manage", args=args, session_id=SID, status="error",
+                               error_message="batch aborted, all touched skills rolled back")
+    bridge.origin = "foreground"
+
+
+@pytest.mark.parametrize("origin", ["review", "foreground"])
+def test_a_rolled_back_batch_leaves_no_trace_on_probation(engine, bridge, origin):
+    turn(engine, "t1", "sort the readings", [("terminal", "ok", "")])
+    review_save(engine, bridge)
+    engine.command("release pull-water-results")
+    before = engine.ledger.get_skill("pull-water-results")
+    batch(engine, bridge, 2, origin)
+    assert engine.ledger.get_skill("merge-csv") is None
+    assert engine.ledger.get_skill("pull-water-results") == before and before["state"] == FLEDGED
+    # The ops that never ran are not still expected: a write you approve now is yours, not that run's.
+    engine.hook_on_skill_lifecycle(action="patched", skill_name="pull-water-results", session_id=SID)
+    assert engine.ledger.get_skill("pull-water-results")["birth_level"] == "approved"
+
+
+def test_an_approve_that_hermes_rolls_back_leaves_the_records_alone(engine, bridge, monkeypatch):
+    turn(engine, "t1", "x", BAD_RUN)
+    review_save(engine, bridge)
+
+    def fails(args):
+        engine.hook_on_skill_lifecycle(action="created", skill_name="pull-water-results")
+        return "Approved 0 skills write(s).\nFailed:\n  p0001: batch aborted, all touched skills rolled back."
+
+    monkeypatch.setattr(bridge, "pending_command", fails)
+    assert "Failed" in engine.command("approve p0001")
+    assert engine.ledger.get_skill("pull-water-results") is None and "p0001" in engine.command("pending")
